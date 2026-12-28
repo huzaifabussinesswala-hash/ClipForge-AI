@@ -8,6 +8,8 @@ type FFmpegInstance = { load: (opts?: any) => Promise<void>; writeFile: (name: s
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
   const [duration, setDuration] = useState(0);
   const [clips, setClips] = useState<Clip[]>([]);
   const [busy, setBusy] = useState("");
@@ -69,6 +71,27 @@ export default function Home() {
     finally { setBusy(""); }
   }
 
+  async function analyzeUrl() {
+    const value = videoUrl.trim();
+    if (!value) { setError("Paste a public YouTube link or direct HTTPS video URL."); return; }
+    setBusy("Sending video link to Gemini"); setError(""); setProgress(20); setReady(false); setClips([]);
+    try {
+      const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoUrl: value }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not analyze this link.");
+      setClips(data.clips); setDuration(Number(data.duration) || 0); setSourceUrl(value);
+      setProgress(100); setReady(true); setStatus("Link highlights are ready");
+    } catch (e: any) { setError(e.message || "Link analysis failed."); setStatus("Analysis stopped"); }
+    finally { setBusy(""); }
+  }
+
+  function openAtTimestamp(seconds: number) {
+    if (!sourceUrl) return;
+    const u = new URL(sourceUrl);
+    if (u.hostname.includes("youtu.be") || u.hostname.includes("youtube.com")) u.searchParams.set("t", String(Math.floor(seconds)));
+    window.open(u.toString(), "_blank", "noopener,noreferrer");
+  }
+
   async function getFFmpeg() {
     if (ffmpegRef.current) return ffmpegRef.current;
     setBusy("Loading video editor");
@@ -124,6 +147,7 @@ export default function Home() {
 
     <section className="workspace">
       <div className="section-head"><div><div className="step">01 / UPLOAD</div><h2>Bring your footage</h2></div><span className="format-note">MP4 · MOV · WEBM · up to 500 MB</span></div>
+      <div className="link-entry"><div className="link-entry-title"><strong>Paste a video link</strong><span>YouTube public videos and direct public HTTPS video URLs</span></div><div className="link-row"><input aria-label="Video URL" value={videoUrl} onChange={e => setVideoUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." /><button className="primary" onClick={analyzeUrl} disabled={!!busy || !videoUrl.trim()}><WandSparkles size={16}/> Analyze link</button></div><p className="link-hint">For link analysis, Gemini reads the public video. To download edited MP4 clips, upload the original video file below.</p></div><div className="or-divider"><span>OR UPLOAD A VIDEO FILE</span></div>
       <input ref={inputRef} type="file" accept="video/*" hidden onChange={e => chooseVideo(e.target.files?.[0])}/>
       {!file ? <button className="dropzone" onClick={() => inputRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseVideo(e.dataTransfer.files?.[0]); }}>
         <span className="upload-icon"><Upload size={24}/></span><strong>Drop your video here</strong><span>or <u>browse files</u> from your device</span><small>Your video stays in your browser. Only sampled frames are sent for AI analysis.</small>
@@ -138,11 +162,11 @@ export default function Home() {
       <div className="export-settings"><div><strong>Export format</strong><span>Choose your destination layout</span></div><div className="format-toggle"><button className={portrait ? "selected" : ""} onClick={() => setPortrait(true)}>9:16 Vertical</button><button className={!portrait ? "selected" : ""} onClick={() => setPortrait(false)}>16:9 Landscape</button></div></div>
       <div className="clip-list">{clips.map((clip, i) => <article className="clip-card" key={i}>
         <div className="clip-top"><div className="clip-number">0{i+1}</div><div className="clip-info"><h3>{clip.title}</h3><p>{clip.reason}</p></div><div className="score"><strong>{clip.score}</strong><span>FIT SCORE</span></div></div>
-        <div className="clip-bottom"><span><Clock3 size={14}/>{fmt(clip.start)} – {fmt(clip.end)} <i>·</i> {fmt(clip.end - clip.start)}</span><div className="clip-actions"><button className="sub-button" onClick={() => downloadSrt(clip, i)}><Captions size={15}/> SRT</button><button className="download-button" onClick={() => exportClip(clip, i)} disabled={exporting !== null}>{exporting === i ? <><LoaderCircle className="spin" size={15}/> Exporting</> : <><Download size={15}/> Export clip</>}</button></div></div>
+        <div className="clip-bottom"><span><Clock3 size={14}/>{fmt(clip.start)} – {fmt(clip.end)} <i>·</i> {fmt(clip.end - clip.start)}</span><div className="clip-actions"><button className="sub-button" onClick={() => downloadSrt(clip, i)}><Captions size={15}/> SRT</button>{file ? <button className="download-button" onClick={() => exportClip(clip, i)} disabled={exporting !== null}>{exporting === i ? <><LoaderCircle className="spin" size={15}/> Exporting</> : <><Download size={15}/> Export clip</>}</button> : <button className="download-button" onClick={() => openAtTimestamp(clip.start)}><Play size={15}/> Open moment</button>}</div></div>
         <div className="caption-preview"><span>AI HOOK CAPTION</span><strong>{clip.caption}</strong></div>
       </article>)}</div>
       {busy && <div className="export-progress"><LoaderCircle className="spin" size={16}/>{busy} · {progress}%</div>}
-      <p className="disclaimer">AI selects visual highlights and suggests hook captions. SRT files contain the suggested hook text, not a verbatim speech transcript. Export runs locally in your browser and may take a few minutes on older devices.</p>
+      <p className="disclaimer">Link mode returns highlight timestamps and lets you jump to each moment in the original video. To download edited MP4 clips, upload the source video file. SRT files contain suggested hook text, not verbatim speech transcription.</p>
     </section>}
 
     <footer><a className="brand footer-brand" href="#"><span className="brand-icon"><Scissors size={16}/></span> clipforge<span className="brand-ai">AI</span></a><span>MAKE SOMETHING THAT MOVES.</span><span>© 2026 CLIPFORGE AI</span></footer>
