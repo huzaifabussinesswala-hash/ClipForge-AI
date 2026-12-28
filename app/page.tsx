@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Upload, Sparkles, Scissors, Download, Film, Play, Clock3, Captions, LoaderCircle, CheckCircle2, AlertCircle, WandSparkles } from "lucide-react";
+import { Sparkles, Scissors, Download, Film, Clock3, Captions, LoaderCircle, AlertCircle, WandSparkles } from "lucide-react";
 
 type Clip = { start: number; end: number; title: string; reason: string; caption: string; score: number };
 type FFmpegInstance = { load: (opts?: any) => Promise<void>; writeFile: (name: string, data: Uint8Array) => Promise<void>; exec: (args: string[]) => Promise<void>; readFile: (name: string) => Promise<Uint8Array>; deleteFile: (name: string) => Promise<void> };
@@ -18,7 +18,6 @@ export default function Home() {
   const [exporting, setExporting] = useState<number | null>(null);
   const [portrait, setPortrait] = useState(true);
   const [status, setStatus] = useState("Ready when you are");
-  const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const ffmpegRef = useRef<FFmpegInstance | null>(null);
   const objectUrl = useRef("");
@@ -212,4 +211,4 @@ export default function Home() {
       {file && <div className="video-panel"><video ref={videoRef} src={objectUrl.current} controls className="video-preview"/><div className="file-meta"><div className="file-symbol"><Film size={18}/></div><div className="file-name"><strong>{file.name}</strong><span>{(file.size / (1024*1024)).toFixed(1)} MB · {fmt(duration)} duration</span></div><button className="text-button" onClick={() => { setFile(null); setClips([]); setReady(false); setVideoUrlInput(""); }}>Remove</button></div></div>}
       {busy && !ready && <div className="progress-wrap"><div className="progress-label"><span>{busy}</span><span>{progress}%</span></div><div className="progress"><i style={{width: progress + "%"}}/></div></div>}
       {error && <div className="error"><AlertCircle size={17}/>{error}</div>}
-    </section>}
+    </section>
