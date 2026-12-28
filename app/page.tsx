@@ -8,8 +8,7 @@ type FFmpegInstance = { load: (opts?: any) => Promise<void>; writeFile: (name: s
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
-  const [videoUrl, setVideoUrl] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
+  const [videoUrlInput, setVideoUrlInput] = useState("");
   const [duration, setDuration] = useState(0);
   const [clips, setClips] = useState<Clip[]>([]);
   const [busy, setBusy] = useState("");
@@ -72,24 +71,81 @@ export default function Home() {
   }
 
   async function analyzeUrl() {
-    const value = videoUrl.trim();
-    if (!value) { setError("Paste a public YouTube link or direct HTTPS video URL."); return; }
-    setBusy("Sending video link to Gemini"); setError(""); setProgress(20); setReady(false); setClips([]);
+    const value = videoUrlInput.trim();
+    if (!value) { setError("Paste a direct HTTPS MP4 video URL."); return; }
+    let parsed: URL;
+    try { parsed = new URL(value); } catch { setError("That is not a valid URL."); return; }
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+      host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" ||
+      host === "::1" || /^10\\./.test(host) || /^192\\.168\\./.test(host) ||
+      /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(host) ||
+      host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
+      setError("Use a public HTTPS direct video-file URL. YouTube watch links cannot be exported as MP4 by this tool.");
+      return;
+    }
+    setBusy("Fetching your video from its URL"); setError(""); setProgress(8); setReady(false); setClips([]);
     try {
-      const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoUrl: value }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not analyze this link.");
-      setClips(data.clips); setDuration(Number(data.duration) || 0); setSourceUrl(value);
-      setProgress(100); setReady(true); setStatus("Link highlights are ready");
-    } catch (e: any) { setError(e.message || "Link analysis failed."); setStatus("Analysis stopped"); }
-    finally { setBusy(""); }
+      const response = await fetch(value, { mode: "cors", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(45000) });
+      if (!response.ok) throw new Error("The video host did not allow the download (HTTP " + response.status + ").");
+      const type = (response.headers.get("content-type") || "").toLowerCase();
+      if (!type.startsWith("video/") && !/\\.(mp4|mov|webm)(?:$|[?#])/i.test(parsed.pathname + parsed.search)) {
+        throw new Error("This URL did not return a video file. Paste a direct MP4, MOV, or WEBM file URL.");
+      }
+      const declaredSize = Number(response.headers.get("content-length") || 0);
+      if (declaredSize > 500 * 1024 * 1024) throw new Error("This browser version supports video files up to 500 MB.");
+      const blob = await response.blob();
+      if (!blob.size || blob.size > 500 * 1024 * 1024) throw new Error("The video is empty or larger than the 500 MB limit.");
+      const mime = type.startsWith("video/") ? type.split(";")[0] : "video/mp4";
+      const downloaded = new File([blob], "clipforge-source." + (mime.includes("webm") ? "webm" : mime.includes("quicktime") ? "mov" : "mp4"), { type: mime });
+      const localUrl = URL.createObjectURL(downloaded);
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current = localUrl;
+      setFile(downloaded);
+      setBusy("Reading video duration"); setProgress(20);
+      const v = document.createElement("video");
+      v.preload = "metadata"; v.src = localUrl;
+      const seconds = await new Promise<number>((resolve, reject) => {
+        v.onloadedmetadata = () => resolve(v.duration || 0);
+        v.onerror = () => reject(new Error("The downloaded file could not be opened as a video."));
+      });
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("Could not read the video duration.");
+      setDuration(seconds);
+      setStatus("Video fetched successfully. Ready for AI analysis.");
+      setProgress(30);
+      await analyzeDownloadedFile(downloaded, localUrl, seconds);
+    } catch (e: any) {
+      setError(e.message || "Could not fetch this video. The host may block browser access (CORS).");
+      setStatus("URL import stopped");
+    } finally { setBusy(""); }
   }
 
-  function openAtTimestamp(seconds: number) {
-    if (!sourceUrl) return;
-    const u = new URL(sourceUrl);
-    if (u.hostname.includes("youtu.be") || u.hostname.includes("youtube.com")) u.searchParams.set("t", String(Math.floor(seconds)));
-    window.open(u.toString(), "_blank", "noopener,noreferrer");
+  async function analyzeDownloadedFile(downloaded: File, localUrl: string, seconds: number) {
+    setBusy("Sampling video frames"); setProgress(32);
+    const video = document.createElement("video");
+    video.muted = true; video.playsInline = true; video.src = localUrl;
+    await new Promise<void>((resolve, reject) => { video.onloadedmetadata = () => resolve(); video.onerror = () => reject(new Error("Could not read this video format.")); });
+    const count = Math.min(14, Math.max(6, Math.ceil(seconds / 12)));
+    const frames: { time: number; data: string }[] = [];
+    const canvas = document.createElement("canvas"); canvas.width = 640; canvas.height = 360;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Your browser could not prepare video frames.");
+    for (let i = 0; i < count; i++) {
+      const time = Math.min(Math.max(0.1, seconds - 0.15), (seconds * (i + 0.5)) / count);
+      video.currentTime = time;
+      await new Promise<void>((resolve) => { video.onseeked = () => resolve(); });
+      const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+      const w = video.videoWidth * scale, h = video.videoHeight * scale;
+      ctx.fillStyle = "#080b12"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      frames.push({ time, data: canvas.toDataURL("image/jpeg", 0.72) });
+      setProgress(32 + Math.round(((i + 1) / count) * 38));
+    }
+    setBusy("Finding your best moments");
+    const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ duration: seconds, frames }) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "AI analysis failed.");
+    setClips(data.clips); setProgress(100); setReady(true); setStatus("Highlights are ready to export.");
   }
 
   async function getFFmpeg() {
@@ -146,29 +202,14 @@ export default function Home() {
     </section>
 
     <section className="workspace">
-      <div className="section-head"><div><div className="step">01 / UPLOAD</div><h2>Bring your footage</h2></div><span className="format-note">MP4 · MOV · WEBM · up to 500 MB</span></div>
-      <div className="link-entry"><div className="link-entry-title"><strong>Want downloadable edited clips?</strong><span>Upload the actual video file from your device.</span></div><p className="link-hint">A YouTube watch link can only point to the original video; it does not provide a downloadable video file for editing. Upload an MP4, MOV, or WEBM file below. ClipForge will find highlights, cut them, convert them to your chosen format, and download each clip as an MP4.</p></div>
-      <input ref={inputRef} type="file" accept="video/*" hidden onChange={e => chooseVideo(e.target.files?.[0])}/>
-      {!file ? <button className="dropzone" onClick={() => inputRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseVideo(e.dataTransfer.files?.[0]); }}>
-        <span className="upload-icon"><Upload size={24}/></span><strong>Drop your video here</strong><span>or <u>browse files</u> from your device</span><small>Your video stays in your browser. Only sampled frames are sent for AI analysis.</small>
-      </button> : <div className="video-panel"><video ref={videoRef} src={objectUrl.current} controls className="video-preview"/><div className="file-meta"><div className="file-symbol"><Film size={18}/></div><div className="file-name"><strong>{file.name}</strong><span>{(file.size / (1024*1024)).toFixed(1)} MB · {fmt(duration)} duration</span></div><button className="text-button" onClick={() => { setFile(null); setClips([]); setReady(false); }}>Remove</button></div></div>}
-      {file && <div className="analyze-row"><div className="privacy"><CheckCircle2 size={15}/> Private browser processing</div><button className="primary" onClick={analyze} disabled={!!busy || !duration}>{busy && !ready ? <LoaderCircle className="spin" size={17}/> : <WandSparkles size={17}/>} {busy && !ready ? busy : "Find my best moments"}</button></div>}
+      <div className="section-head"><div><div className="step">01 / VIDEO URL</div><h2>Paste your video link</h2></div><span className="format-note">HTTPS · up to 500 MB</span></div>
+      <div className="link-entry">
+        <label className="link-entry-title" htmlFor="video-url"><strong>Turn a video URL into edited clips</strong><span>Paste a direct MP4, MOV, or WEBM file URL.</span></label>
+        <input id="video-url" className="url-input" type="url" value={videoUrlInput} onChange={e => setVideoUrlInput(e.target.value)} placeholder="https://example.com/video.mp4" autoComplete="url"/>
+        <p className="link-hint">ClipForge fetches the source video in your browser, AI finds the highlights, and FFmpeg creates downloadable MP4 clips. The video host must allow browser access (CORS). YouTube watch links are not direct video files and cannot be exported here.</p>
+        <button className="primary url-primary" onClick={analyzeUrl} disabled={!!busy || !videoUrlInput.trim()}>{busy ? <LoaderCircle className="spin" size={17}/> : <WandSparkles size={17}/>} {busy || "Fetch video & find highlights"}</button>
+      </div>
+      {file && <div className="video-panel"><video ref={videoRef} src={objectUrl.current} controls className="video-preview"/><div className="file-meta"><div className="file-symbol"><Film size={18}/></div><div className="file-name"><strong>{file.name}</strong><span>{(file.size / (1024*1024)).toFixed(1)} MB · {fmt(duration)} duration</span></div><button className="text-button" onClick={() => { setFile(null); setClips([]); setReady(false); setVideoUrlInput(""); }}>Remove</button></div></div>}
       {busy && !ready && <div className="progress-wrap"><div className="progress-label"><span>{busy}</span><span>{progress}%</span></div><div className="progress"><i style={{width: progress + "%"}}/></div></div>}
       {error && <div className="error"><AlertCircle size={17}/>{error}</div>}
-    </section>
-
-    {ready && <section className="results">
-      <div className="section-head"><div><div className="step">02 / YOUR HIGHLIGHTS</div><h2>Moments worth sharing</h2></div><span className="result-count">{clips.length} CLIPS FOUND</span></div>
-      <div className="export-settings"><div><strong>Export format</strong><span>Choose your destination layout</span></div><div className="format-toggle"><button className={portrait ? "selected" : ""} onClick={() => setPortrait(true)}>9:16 Vertical</button><button className={!portrait ? "selected" : ""} onClick={() => setPortrait(false)}>16:9 Landscape</button></div></div>
-      <div className="clip-list">{clips.map((clip, i) => <article className="clip-card" key={i}>
-        <div className="clip-top"><div className="clip-number">0{i+1}</div><div className="clip-info"><h3>{clip.title}</h3><p>{clip.reason}</p></div><div className="score"><strong>{clip.score}</strong><span>FIT SCORE</span></div></div>
-        <div className="clip-bottom"><span><Clock3 size={14}/>{fmt(clip.start)} – {fmt(clip.end)} <i>·</i> {fmt(clip.end - clip.start)}</span><div className="clip-actions"><button className="sub-button" onClick={() => downloadSrt(clip, i)}><Captions size={15}/> SRT</button><button className="download-button" onClick={() => exportClip(clip, i)} disabled={exporting !== null}>{exporting === i ? <><LoaderCircle className="spin" size={15}/> Exporting</> : <><Download size={15}/> Download MP4</>}</button></div></div>
-        <div className="caption-preview"><span>AI HOOK CAPTION</span><strong>{clip.caption}</strong></div>
-      </article>)}</div>
-      {busy && <div className="export-progress"><LoaderCircle className="spin" size={16}/>{busy} · {progress}%</div>}
-      <p className="disclaimer">Each Download MP4 button creates a separate edited video file on your device. SRT files contain suggested hook text, not verbatim speech transcription.</p>
     </section>}
-
-    <footer><a className="brand footer-brand" href="#"><span className="brand-icon"><Scissors size={16}/></span> clipforge<span className="brand-ai">AI</span></a><span>MAKE SOMETHING THAT MOVES.</span><span>© 2026 CLIPFORGE AI</span></footer>
-  </main>;
-}
