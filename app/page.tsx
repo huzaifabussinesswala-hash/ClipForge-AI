@@ -212,3 +212,19 @@ export default function Home() {
       {busy && !ready && <div className="progress-wrap"><div className="progress-label"><span>{busy}</span><span>{progress}%</span></div><div className="progress"><i style={{width: progress + "%"}}/></div></div>}
       {error && <div className="error"><AlertCircle size={17}/>{error}</div>}
     </section>
+
+    {ready && <section className="results">
+      <div className="section-head"><div><div className="step">02 / YOUR HIGHLIGHTS</div><h2>Moments worth sharing</h2></div><span className="result-count">{clips.length} CLIPS FOUND</span></div>
+      <div className="export-settings"><div><strong>Export format</strong><span>Choose your destination layout</span></div><div className="format-toggle"><button className={portrait ? "selected" : ""} onClick={() => setPortrait(true)}>9:16 Vertical</button><button className={!portrait ? "selected" : ""} onClick={() => setPortrait(false)}>16:9 Landscape</button></div></div>
+      <div className="clip-list">{clips.map((clip, i) => <article className="clip-card" key={i}>
+        <div className="clip-top"><div className="clip-number">0{i+1}</div><div className="clip-info"><h3>{clip.title}</h3><p>{clip.reason}</p></div><div className="score"><strong>{clip.score}</strong><span>FIT SCORE</span></div></div>
+        <div className="clip-bottom"><span><Clock3 size={14}/>{fmt(clip.start)} – {fmt(clip.end)} <i>·</i> {fmt(clip.end - clip.start)}</span><div className="clip-actions"><button className="sub-button" onClick={() => downloadSrt(clip, i)}><Captions size={15}/> SRT</button><button className="download-button" onClick={() => exportClip(clip, i)} disabled={exporting !== null}>{exporting === i ? <><LoaderCircle className="spin" size={15}/> Exporting</> : <><Download size={15}/> Download MP4</>}</button></div></div>
+        <div className="caption-preview"><span>AI HOOK CAPTION</span><strong>{clip.caption}</strong></div>
+      </article>)}</div>
+      {busy && <div className="export-progress"><LoaderCircle className="spin" size={16}/>{busy} · {progress}%</div>}
+      <p className="disclaimer">Each Download MP4 button creates a separate edited video file on your device. SRT files contain suggested hook text, not verbatim speech transcription.</p>
+    </section>}
+
+    <footer><a className="brand footer-brand" href="#"><span className="brand-icon"><Scissors size={16}/></span> clipforge<span className="brand-ai">AI</span></a><span>MAKE SOMETHING THAT MOVES.</span><span>© 2026 CLIPFORGE AI</span></footer>
+  </main>;
+}
